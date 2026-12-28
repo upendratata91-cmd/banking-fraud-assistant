@@ -47,7 +47,7 @@ def home():
     button{{background:#2563eb;color:white;border:0;padding:12px 20px;border-radius:8px;cursor:pointer}}
     .result{{background:#f8fafc;padding:15px;border-radius:10px;margin-top:15px}} #chat{{height:300px;overflow:auto;background:#f8fafc;padding:10px;border-radius:10px}}
     </style></head><body>
-    <h1>Intelligent Banking Support System</h1><div class="wrap">
+    <h1>Online Banking Support & Fraud Query Assistant</h1><div class="wrap">
     <div class="box"><h2>Customer Query Analysis</h2><form method="POST"><textarea name="message" rows="5" placeholder="Enter banking message or query">{msg}</textarea><button type="submit">Analyze</button></form>{result}</div>
     <div class="box"><h2>Support Chatbot</h2><div id="chat"><p><b>Bot:</b> Hello, please tell me your banking problem. I will help you.</p></div><input id="chatInput" placeholder="Type your problem"><button onclick="sendChat()">Send</button></div>
     </div><script>

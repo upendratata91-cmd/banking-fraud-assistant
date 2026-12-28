@@ -100,3 +100,19 @@ def home():
     r, msg = None, ""
     if request.method == "POST":
         msg = request.form
+["message"]
+        prob = float(clf.predict_proba(vec.transform([msg]))[0][1])
+        label = "FRAUD" if prob >= 0.5 else "SAFE"
+        risk = "HIGH" if prob >= 0.7 else "MEDIUM" if prob >= 0.4 else "LOW"
+        category, reply = detect_intent(msg)
+        sent, entities, masked = sentiment(msg), extract_entities(msg), mask(msg)
+        team, priority = route(risk, category)
+        ticket = "TKT-" + uuid.uuid4().hex[:6].upper()
+        con = sqlite3.connect(DB)
+        con.execute("INSERT INTO tickets VALUES(?,?,?,?,?,?)",(ticket,team,priority,category,sent,masked))
+        con.commit(); con.close()
+        r = dict(label=label,risk=risk,prob=round(prob*100,1),category=category,sentiment=sent,entities=entities or "None found",masked=masked,reply=reply,ticket=ticket,team=team,priority=priority)
+    return render_template_string(HTML, r=r, msg=msg)
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT",5000)))

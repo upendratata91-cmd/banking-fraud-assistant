@@ -1,112 +1,102 @@
 from flask import Flask, request, render_template_string
-import re, os
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
+import re, sqlite3, uuid, os
 
 app = Flask(__name__)
+DB = "/tmp/tickets.db"
 
-# Small documented dataset: banking queries with labels
-data = [
- ("check my account balance","Balance"),("how much money in my account","Balance"),
- ("show my last transaction","Balance"),("mini statement please","Balance"),
- ("block my debit card","Card Block"),("my card is lost block it","Card Block"),
- ("card stolen please block","Card Block"),("stop my atm card","Card Block"),
- ("share otp to verify kyc","Fraud"),("your account blocked click link","Fraud"),
- ("urgent verify password suspended","Fraud"),("win prize send pin","Fraud"),
- ("someone took money from my account","Fraud"),("fraud transaction happened","Fraud"),
- ("apply for personal loan","Loan"),("home loan interest rate","Loan"),
- ("loan eligibility check","Loan"),("emi amount for loan","Loan"),
- ("open new savings account","Account"),("change my mobile number","Account"),
- ("update address in account","Account"),("net banking login problem","Account"),
+def init_db():
+    con = sqlite3.connect(DB)
+    con.execute("CREATE TABLE IF NOT EXISTS tickets(id TEXT, team TEXT, priority TEXT, category TEXT, sentiment TEXT, masked TEXT)")
+    con.commit(); con.close()
+init_db()
+
+# ---------- ML: Fraud Classification (TF-IDF) ----------
+fraud_data = [
+ ("your account blocked share otp urgently",1),("send otp to verify account",1),
+ ("click link and enter pin immediately",1),("you won lottery send bank details",1),
+ ("share cvv to refund money",1),("update kyc click this link now",1),
+ ("your card will be blocked enter password",1),("transfer money to claim prize",1),
+ ("what is my account balance",0),("how to block my lost card",0),
+ ("bank branch timings please",0),("how to open savings account",0),
+ ("interest rate for home loan",0),("my salary credited thank you",0),
+ ("how to change mobile number",0),("atm near me please",0),
 ]
-X=[d[0] for d in data]; y=[d[1] for d in data]
-vec=TfidfVectorizer(ngram_range=(1,2))  # Bag of Words + TF-IDF + N-grams
-model=LogisticRegression(max_iter=1000)
-model.fit(vec.fit_transform(X),y)
+vec = TfidfVectorizer(ngram_range=(1,2))
+X = vec.fit_transform([t for t,_ in fraud_data])
+clf = LogisticRegression(max_iter=1000).fit(X,[y for _,y in fraud_data])
 
-def analyze(msg):
-    text=msg.lower()
-    category=model.predict(vec.transform([text]))[0]
-    prob=max(model.predict_proba(vec.transform([text]))[0])*100
-    bad=["otp","pin","cvv","password","blocked","urgent","kyc","click","link","verify","suspended","prize","won"]
-    found=[w for w in bad if w in text]
-    score=min(100,len(found)*20)
-    if category=="Fraud": score=max(score,70)
-    risk="FRAUD / HIGH RISK" if score>=40 else "SAFE / LOW RISK"
-    # Sentiment (lexicon based)
-    neg=["angry","worried","scared","lost","stolen","fraud","blocked","urgent","problem","worst"]
-    pos=["thank","good","happy","great","please help"]
-    sentiment="Negative / Worried" if any(w in text for w in neg) else "Positive" if any(w in text for w in pos) else "Neutral"
-    # NER: entity extraction
-    amount=re.findall(r"(?:rs\.?|inr|₹)?\s*(\d{3,})",text)
-    phone=re.findall(r"\b[6-9]\d{9}\b",msg)
-    upi=re.findall(r"[\w.\-]+@[\w]+",msg)
-    links=re.findall(r"https?://\S+|www\.\S+",msg)
-    # Privacy masking
-    masked=re.sub(r"\b\d{9,18}\b","XXXXXX",msg)
-    masked=re.sub(r"\b(otp|pin|cvv)\s*\d+\b",r"\1 XXXX",masked,flags=re.I)
-    # Routing
-    route={"Fraud":"Fraud Investigation Team","Card Block":"Card Support Team","Balance":"Account Support Team","Loan":"Loan Team","Account":"General Banking Support"}[category]
-    if score>=40: route="Fraud Investigation Team (Priority)"
-    return category,round(prob,1),risk,score,found,sentiment,amount,phone,upi,links,masked,route
+# ---------- NER: Entity Extraction ----------
+def extract_entities(text):
+    e = {}
+    m = re.search(r'(?:rs\.?|inr|₹)\s*([\d,]+(?:\.\d+)?)|([\d,]+)\s*(?:rupees|rs)', text, re.I)
+    if m: e["Amount"] = "Rs " + (m.group(1) or m.group(2))
+    m = re.search(r'\b[6-9]\d{9}\b', text)
+    if m: e["Phone"] = m.group()
+    m = re.search(r'\b[\w.-]+@[a-zA-Z]{2,}\b', text)
+    if m: e["UPI/Email"] = m.group()
+    m = re.search(r'\b\d{9,18}\b', text)
+    if m and m.group() != e.get("Phone"): e["Account"] = m.group()
+    m = re.search(r'card\s*(?:ending|no\.?|number)?\s*(\d{4})\b', text, re.I)
+    if m: e["Card Last 4"] = m.group(1)
+    m = re.search(r'\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b', text)
+    if m: e["Date"] = m.group()
+    return e
 
-HTML="""
-<!DOCTYPE html><html><head><title>Online Banking Support & Fraud Query Assistant</title>
-<style>
-body{font-family:Arial;background:#eef4ff;margin:0;padding:20px}h1{color:#0b3d91}
-.main{display:flex;gap:20px;flex-wrap:wrap}.left,.right{background:white;padding:20px;border-radius:15px;flex:1;min-width:280px}
-textarea,input{width:95%;padding:12px;margin:8px 0;border:1px solid #aaa;border-radius:8px}
-button{background:#075fe0;color:white;border:0;padding:14px;width:100%;border-radius:8px;font-size:18px}
-.result{background:#ffecec;color:#b00000;padding:15px;border-radius:10px;margin-top:15px}
-.safe{background:#e8f8ec;color:#087f23;padding:15px;border-radius:10px;margin-top:15px}
-#chat{height:300px;overflow:auto;border:1px solid #ddd;padding:10px;border-radius:10px}
-.bot{background:#eef4ff;padding:8px;margin:6px;border-radius:8px}
-.user{background:#075fe0;color:white;padding:8px;margin:6px;border-radius:8px;text-align:right}
-</style></head><body>
+def mask(text):
+    text = re.sub(r'\b(\d{4})\d+(\d{4})\b', r'\1****\2', text)   # account/card
+    text = re.sub(r'\b([6-9]\d{2})\d{4}(\d{3})\b', r'\1****\2', text)  # phone
+    text = re.sub(r'\botp\s*\d+\b', 'otp ****', text, flags=re.I)
+    return text
+
+# ---------- Sentiment ----------
+def sentiment(text):
+    t = text.lower()
+    neg = ["angry","worst","fraud","lost","stolen","blocked","urgent","complaint","bad","not working","failed","cheated"]
+    pos = ["thank","good","great","happy","excellent","please help"]
+    n = sum(w in t for w in neg); p = sum(w in t for w in pos)
+    return "Negative" if n>p else "Positive" if p>n else "Neutral"
+
+# ---------- Intent + Dialogue ----------
+INTENTS = {
+ "card_block": (["lost card","block card","card stolen","block my card"], "Card Blocking", "Call 1800-XXX-XXXX or use app > Cards > Block. I created a support case for you."),
+ "balance": (["balance","account balance"], "Balance Enquiry", "Check balance in mobile app > Accounts. Never share OTP with anyone."),
+ "loan": (["loan","interest rate"], "Loan Enquiry", "Home loan starts at 8.5% p.a. Visit branch with ID and income proof."),
+ "kyc": (["kyc","update kyc"], "KYC", "Complete KYC only in official app or branch. Bank never sends KYC links by SMS."),
+ "complaint": (["complaint","not working","failed","cheated"], "Complaint", "Sorry for the trouble. Your complaint is routed to support team."),
+}
+def detect_intent(text):
+    t = text.lower()
+    for k,(keys,cat,reply) in INTENTS.items():
+        if any(w in t for w in keys): return cat, reply
+    return "General Query", "I can help with card block, balance, loan, KYC and complaints."
+
+def route(risk, category):
+    if risk == "HIGH": return "Fraud Team", "P1 - Urgent"
+    if category in ["Card Blocking","Complaint"]: return "Support Team", "P2 - High"
+    return "General Support", "P3 - Normal"
+
+HTML = """
 <h1>Online Banking Support & Fraud Query Assistant</h1>
-<p>Classifies banking queries, detects fraud, extracts entities and routes to support.</p>
-<div class="main"><div class="left"><h2>Check Banking Query / Message</h2>
-<form method="POST"><label>Paste Bank Message or Query</label>
-<textarea name="message" rows="5" placeholder="e.g. Your account blocked, share OTP 123456, Rs 25000">{{message}}</textarea>
-<label>Enter Amount</label><input type="number" name="amount" placeholder="e.g. 25000" value="{{amount}}">
-<button type="submit">Analyze</button></form>
-{% if result %}<div class="{{box}}"><h2>{{result}}</h2>
-<p><b>Query Category (TF-IDF + ML):</b> {{category}} ({{prob}}%)</p>
-<p><b>Risk Score:</b> {{score}} / 100</p>
-<p><b>Suspicious Words:</b> {{words}}</p>
-<p><b>Sentiment:</b> {{sentiment}}</p>
-<p><b>Entities:</b> Amount={{entities_amount}} Phone={{phone}} UPI={{upi}} Link={{links}}</p>
-<p><b>Privacy Masked Text:</b> {{masked}}</p>
-<p><b>Routed To:</b> {{route}}</p>
-<p>Do not click unknown links. Do not share OTP, PIN or CVV.</p></div>{% endif %}
-</div><div class="right"><h2>Banking Support Chatbot</h2>
-<div id="chat"><div class="bot">Hello, ask me about OTP, card block, balance or fraud.</div></div>
-<input id="q" placeholder="Type your message..."><button onclick="send()">Send</button></div></div>
-<script>
-function send(){let q=document.getElementById('q').value;let c=document.getElementById('chat');
-c.innerHTML+='<div class="user">'+q+'</div>';let t=q.toLowerCase();
-let a='I routed your query to General Banking Support. Please describe more.';
-if(t.includes('otp'))a='No, never share OTP with anyone. Bank will never ask OTP. Routed to Fraud Team.';
-else if(t.includes('block')||t.includes('lost'))a='To block card, call bank official number or visit branch. Routed to Card Support Team.';
-else if(t.includes('balance'))a='Check balance in bank app, ATM or mini statement. Routed to Account Support.';
-else if(t.includes('fraud')||t.includes('money'))a='Do not click links. Report to bank and cyber helpline 1930. Routed to Fraud Team.';
-else if(t.includes('loan'))a='Loan eligibility depends on income and credit score. Routed to Loan Team.';
-c.innerHTML+='<div class="bot">'+a+'</div>';document.getElementById('q').value='';}
-</script></body></html>
+<p>Text Classification | NER | Sentiment | Dialogue Flow | Privacy Masking | Ticket Routing</p>
+<form method="post">
+ <textarea name="message" rows="4" cols="60" placeholder="Ex: I lost my card ending 4321, Rs 25000 debited, call 9876543210">{{msg}}</textarea><br><br>
+ <button type="submit">Analyze & Create Ticket</button>
+</form>
+{% if r %}
+<hr>
+<p><b>Classification:</b> {{r.label}} | <b>Risk:</b> {{r.risk}} | <b>Fraud Probability:</b> {{r.prob}}%</p>
+<p><b>Category:</b> {{r.category}} | <b>Sentiment:</b> {{r.sentiment}}</p>
+<p><b>Entities (NER):</b> {{r.entities}}</p>
+<p><b>Privacy Masked Text:</b> {{r.masked}}</p>
+<p><b>Assistant:</b> {{r.reply}}</p>
+<p><b>Ticket:</b> {{r.ticket}} | <b>Routed To:</b> {{r.team}} | <b>Priority:</b> {{r.priority}} | <b>Saved in SQLite</b></p>
+{% endif %}
 """
 
-@app.route("/",methods=["GET","POST"])
+@app.route("/", methods=["GET","POST"])
 def home():
-    d=dict(result="",box="result",category="",prob=0,score=0,words="",sentiment="",entities_amount="",phone="",upi="",links="",masked="",route="",message="",amount="")
-    if request.method=="POST":
-        msg=request.form.get("message","");amt=request.form.get("amount","")
-        cat,prob,risk,score,found,sent,amounts,phone,upi,links,masked,route=analyze(msg)
-        if amt and int(amt)>=50000: score=min(100,score+20)
-        d.update(result=risk,box="result" if score>=40 else "safe",category=cat,prob=prob,score=score,
-        words=", ".join(found) if found else "None",sentiment=sent,
-        entities_amount=amounts or amt or "None",phone=phone or "None",upi=upi or "None",
-        links=links or "None",masked=masked,route=route,message=msg,amount=amt)
-    return render_template_string(HTML,**d)
-
-if __name__=="__main__":
-    app.run(host="0.0.0.0",port=int(os.environ.get("PORT",5000)))
+    r, msg = None, ""
+    if request.method == "POST":
+        msg = request.form

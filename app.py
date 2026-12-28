@@ -99,11 +99,10 @@ HTML = """
 def home():
     r, msg = None, ""
     if request.method == "POST":
-        msg = request.form
-["message"]
-        prob = float(clf.predict_proba(vec.transform([msg]))[0][1])
-        label = "FRAUD" if prob >= 0.5 else "SAFE"
-        risk = "HIGH" if prob >= 0.7 else "MEDIUM" if prob >= 0.4 else "LOW"
+        msg = request.form["message"]
+                         ;prob=float(clf.predict_proba(vec.transform([msg]))[0][1])
+        label = ("FRAUD" if prob >= 0.5 else"SAFE")
+        risk = ("HIGH" if prob >= 0.7 else "MEDIUM" if prob >= 0.4 else "LOW")
         category, reply = detect_intent(msg)
         sent, entities, masked = sentiment(msg), extract_entities(msg), mask(msg)
         team, priority = route(risk, category)

@@ -17,7 +17,7 @@ def home():
         result = f"<h2>{'FRAUD MESSAGE' if p>=50 else 'SAFE MESSAGE'}</h2><p>Fraud chance: {p}%</p>"
     return f"""<html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head>
     <body style="font-family:Arial;background:#0f172a;color:white;text-align:center;padding:25px">
-    <h2>Banking Fraud Assistant</h2><p>Message paste chey</p>
+    <h2>Banking Fraud Assistant</h2><p>Paste your message here</p>
     <form method="POST"><textarea name="message" style="width:90%;height:110px"></textarea><br><br>
     <button style="padding:12px 30px;background:#22c55e;color:white;border:0;border-radius:8px">Check</button></form>
     {result}</body></html>"""
